@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8">
+<title>Chi tiêu của tôi</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Chi tiêu">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png"></head><body>
+<script>window.LOCAL = true;</script>
+<style>
+:root{--bg:#f4f5f2;--card:#fff;--ink:#17201b;--mute:#66726b;--line:#dfe3dd;--accent:#0f6b4f;--in:#0f7a4a;--out:#b4472d}
+@media (prefers-color-scheme:dark){:root{--bg:#101412;--card:#1a201d;--ink:#e8ede9;--mute:#97a39c;--line:#2c3530;--accent:#4fc49a;--in:#54cf93;--out:#f08a6e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px 14px 40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+h1{font-size:20px;margin:0 0 12px}h2{font-size:13px;margin:0 0 10px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.row{display:flex;gap:8px;align-items:center}.grow{flex:1;min-width:0}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;width:100%}
+button{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+button.ghost{background:transparent;color:var(--accent);width:auto;padding:6px 12px}
+.big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.in{color:var(--in)}.out{color:var(--out)}.mute{color:var(--mute);font-size:13px}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:4px 0 10px}.bar i{display:block;height:100%;background:var(--accent)}
+.tx{border-top:1px solid var(--line);padding:10px 0}.tx select{width:auto;padding:4px 6px;font-size:13px}
+.amt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.stack>*+*{margin-top:8px}
+#msg{min-height:20px;margin:6px 0}
+</style>
+<main>
+  <h1>Chi tiêu của tôi</h1>
+  <p class="mute" id="demo" hidden>Bản dùng thử: số liệu mẫu, chỉ lưu trên máy này và chưa tự nhận giao dịch.</p>
+  <section class="card">
+    <div class="row"><button class="ghost" id="prev" aria-label="Tháng trước">‹</button><strong class="grow" id="month" style="text-align:center"></strong><button class="ghost" id="next" aria-label="Tháng sau">›</button></div>
+    <div class="mute">Đã chi</div><div class="big out" id="sumOut"></div>
+    <div class="row"><span class="grow">Tiền vào <b class="in" id="sumIn"></b></span><span>Còn lại <b id="net"></b></span></div>
+  </section>
+  <section class="card"><h2>Chi theo nhóm</h2><div id="cats"></div></section>
+  <section class="card stack">
+    <h2>Dán tin nhắn ngân hàng</h2>
+    <textarea id="sms" rows="3" placeholder="VD: TK 0011xxx GD: -55,000VND SD: 1,000,000VND ND: highlands coffee"></textarea>
+    <button id="paste">Đọc và ghi</button>
+  </section>
+  <section class="card stack">
+    <h2>Thêm bằng tay</h2>
+    <div class="row"><select id="type"><option value="out">Chi</option><option value="in">Thu</option></select><input id="amount" inputmode="numeric" placeholder="Số tiền"></div>
+    <select id="category"></select>
+    <input id="note" placeholder="Ghi chú">
+    <button id="add">Thêm giao dịch</button>
+  </section>
+  <div id="msg" class="mute" role="status"></div>
+  <section class="card stack">
+    <h2>Nhập tin SMS đã lưu</h2>
+    <div class="mute">Chọn file chitieu-sms.txt do Phím tắt ghi. Tin đã nhập rồi sẽ được bỏ qua.</div>
+    <input type="file" id="smsfile" accept=".txt,text/plain">
+  </section>
+  <section class="card stack">
+    <h2>Sao lưu</h2>
+    <div class="mute">Số liệu chỉ nằm trên máy này. Thỉnh thoảng nên lưu một bản vào Tệp.</div>
+    <button id="backup">Lưu bản sao</button>
+    <label class="mute" for="restore">Khôi phục từ bản sao</label>
+    <input type="file" id="restore" accept=".json,application/json">
+  </section>
+
+  <section class="card"><h2>Giao dịch</h2><div id="list"></div></section>
+</main>
+<script>
+// Phần dùng chung: đọc tin nhắn ngân hàng và phân loại chi tiêu.
+
+var CATEGORIES = {
+  out: ['Ăn uống', 'Đi lại', 'Mua sắm', 'Hóa đơn', 'Nhà ở', 'Sức khỏe', 'Giải trí', 'Học tập', 'Chuyển tiền', 'Khác'],
+  in: ['Lương', 'Thưởng', 'Bán hàng', 'Hoàn tiền', 'Người khác chuyển', 'Khác']
+};
+
+var RULES = {
+  out: [
+    ['Ăn uống', /\b(an|com|pho|bun|cafe|ca phe|coffee|tra sua|highlands|phuc long|starbucks|shopeefood|grabfood|befood|nha hang|quan)\b/],
+    ['Đi lại', /\b(grab|be group|xanh sm|gojek|taxi|xang|petrolimex|gui xe|ve may bay|vietjet|vietnam airlines|vetc|epass)\b/],
+    ['Mua sắm', /\b(shopee|lazada|tiki|tiktok|winmart|bach hoa|coopmart|lotte|aeon|sieu thi|mua)\b/],
+    ['Hóa đơn', /\b(tien dien|evn|tien nuoc|internet|viettel|vnpt|fpt|mobifone|vinaphone|nap dt|cuoc|phi)\b/],
+    ['Nhà ở', /\b(tien nha|tien tro|thue nha|thue phong|chung cu)\b/],
+    ['Sức khỏe', /\b(thuoc|benh vien|phong kham|nha khoa|pharmacity|long chau|bao hiem)\b/],
+    ['Giải trí', /\b(netflix|spotify|youtube|cgv|phim|game|steam|du lich)\b/],
+    ['Học tập', /\b(hoc phi|khoa hoc|sach|fahasa)\b/]
+  ],
+  in: [
+    ['Lương', /\b(luong|salary|payroll)\b/],
+    ['Thưởng', /\b(thuong|bonus)\b/],
+    ['Hoàn tiền', /\b(hoan tien|cashback|refund|hoan tra)\b/],
+    ['Bán hàng', /\b(don hang|tien hang|mua hang|thanh toan don)\b/]
+  ]
+};
+
+function plain(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+}
+
+function categorize(type, note) {
+  var t = plain(note);
+  var list = RULES[type] || [];
+  for (var i = 0; i < list.length; i++) if (list[i][1].test(t)) return list[i][0];
+  if (type === 'in') return 'Người khác chuyển';
+  return /\b(chuyen tien|chuyen khoan|ck)\b/.test(t) ? 'Chuyển tiền' : 'Khác';
+}
+
+// Tin chứa mã OTP / mật khẩu thì bỏ qua hoàn toàn, không lưu.
+function isSecretMessage(text) {
+  return /\b(otp|ma xac (thuc|nhan)|ma giao dich bao mat|mat khau|password|smart ?otp|verification code)\b/.test(plain(text));
+}
+
+function toNumber(s) {
+  // "1,234,000" hoặc "1.234.000" hoặc "1,234,000.00"
+  var cleaned = String(s).replace(/[.,]\d{1,2}$/, '');
+  return parseInt(cleaned.replace(/[^\d]/g, ''), 10) || 0;
+}
+
+// Trả về { type, amount, note, bank } hoặc null nếu không phải tin biến động số dư.
+function parseBankMessage(text) {
+  var raw = String(text || '').trim();
+  if (!raw || isSecretMessage(raw)) return null;
+  var p = plain(raw);
+  var money = '(\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+)';
+  var sign = null, amount = 0;
+
+  // 1) Số tiền có dấu +/- đứng trước: "GD: -50,000VND", "PS:+200.000d"
+  var m = new RegExp('(?:^|[\\s:;|(])([+\\-])\\s?' + money + '\\s?(?:vnd|vnđ|d\\b|đ)', 'i').exec(raw) ||
+          new RegExp('(?:gd|ps|giao dich|phat sinh)\\s*:?\\s*([+\\-])\\s?' + money, 'i').exec(p);
+  if (m) { sign = m[1]; amount = toNumber(m[2]); }
+
+  // 2) Không có dấu: dựa vào từ khóa, bỏ qua phần số dư
+  if (!sign) {
+    var k = new RegExp('(ghi no|bi tru|thanh toan|rut|chuyen di|ghi co|nhan duoc|duoc cong|cong them|nap vao)[^\\d]{0,40}?' + money + '\\s?(?:vnd|d\\b)').exec(p);
+    if (k) {
+      sign = /ghi co|nhan duoc|duoc cong|cong them|nap vao/.test(k[1]) ? '+' : '-';
+      amount = toNumber(k[2]);
+    }
+  }
+  if (!sign || !amount) return null;
+
+  var note = '';
+  var n = /(?:\bND\b|Nội dung(?: GD)?|Noi dung(?: GD)?|Content|\bRef\b)\s*[:\-]?\s*([\s\S]+)$/i.exec(raw);
+  if (n) note = n[1];
+  note = note.replace(/\s+/g, ' ').trim().slice(0, 200);
+
+  var bank = '';
+  var banks = [['Vietcombank', /\b(vcb|vietcombank)\b/], ['Techcombank', /\b(tcb|techcombank)\b/], ['MB', /\b(mbbank|mb bank|tk mb)\b/],
+    ['BIDV', /\bbidv\b/], ['VietinBank', /\b(vietinbank|ctg)\b/], ['ACB', /\bacb\b/], ['VPBank', /\bvpb(ank)?\b/], ['TPBank', /\btpb(ank)?\b/],
+    ['Sacombank', /\bsacombank\b/], ['ABBank', /\b(abbank|abb|an binh)\b/], ['Agribank', /\bagribank\b/], ['VIB', /\bvib\b/], ['MSB', /\bmsb\b/], ['OCB', /\bocb\b/]];
+  for (var i = 0; i < banks.length; i++) if (banks[i][1].test(p)) { bank = banks[i][0]; break; }
+
+  var type = sign === '+' ? 'in' : 'out';
+  return { type: type, amount: amount, note: note, bank: bank };
+}
+
+// File do Phím tắt ghi: mỗi tin bắt đầu bằng dòng "###2026-12-30T16:00".
+function splitMessages(text) {
+  return String(text || '').split(/^###/m).map(function (chunk) {
+    var m = /^\s*(\d{4}-\d\d-\d\dT\d\d:\d\d)[^\n]*\n?/.exec(chunk);
+    return { date: m ? m[1] : '', body: (m ? chunk.slice(m[0].length) : chunk).trim() };
+  }).filter(function (x) { return x.body; });
+}
+
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var server = (window.google && google.script && google.script.run) ? google.script.run : null;
+  var data = [], month = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+  var STORE = window.LOCAL ? 'chitieu' : 'chitieu-demo';
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function now() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function fmt(n) { return (n < 0 ? '-' : '') + Math.abs(n).toLocaleString('vi-VN') + ' đ'; }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function say(t) { $('msg').textContent = t; }
+
+  // ----- Bản dùng thử (không có máy chủ) -----
+  function save() { try { localStorage.setItem(STORE, JSON.stringify(data)); } catch (e) { say('Không lưu được trên máy. Hãy sao lưu ngay.'); } }
+  function row(t) {
+    return { id: 'x' + Date.now() + Math.random(), date: t.date || now(), type: t.type, amount: t.amount,
+      category: t.category || categorize(t.type, t.note), note: t.note || '', bank: t.bank || '' };
+  }
+  var demo = {
+    apiList: function () {
+      try { var s = JSON.parse(localStorage.getItem(STORE)); if (s) return s; } catch (e) {}
+      if (window.LOCAL) return [];
+      var m = now().slice(0, 8);
+      return [['in', 15000000, 'Luong thang', '01'], ['out', 3500000, 'tien nha', '02'], ['out', 55000, 'Highlands coffee', '03'],
+        ['out', 320000, 'Shopee', '04'], ['out', 42000, 'Grab di lam', '05']].map(function (a) {
+        return row({ type: a[0], amount: a[1], note: a[2], date: m + a[3] + 'T09:00' });
+      });
+    },
+    apiAdd: function (t) { data.push(row(t)); return data; },
+    apiPaste: function (text) {
+      var p = parseBankMessage(text);
+      if (!p) throw new Error('Không đọc được số tiền trong tin này');
+      data.push(row(p)); return data;
+    },
+    apiUpdateCategory: function (id, c) { data.forEach(function (x) { if (x.id === id) x.category = c; }); return data; },
+    apiDelete: function (id) { return data.filter(function (x) { return x.id !== id; }); }
+  };
+
+  function call(name, args, done) {
+    function ok(res) { data = res; if (!server) save(); render(); if (done) done(); }
+    function fail(e) { say(e.message || String(e)); }
+    if (server) {
+      var r = google.script.run.withSuccessHandler(ok).withFailureHandler(fail);
+      r[name].apply(r, [window.APP_KEY].concat(args));
+    } else {
+      try { ok(demo[name].apply(null, args)); } catch (e) { fail(e); }
+    }
+  }
+
+  function options(select, list, value) {
+    select.textContent = '';
+    var all = list.indexOf(value) < 0 && value ? list.concat(value) : list;
+    all.forEach(function (c) { var o = el('option', '', c); o.value = c; select.appendChild(o); });
+    if (value) select.value = value;
+  }
+
+  function render() {
+    var key = month.getFullYear() + '-' + pad(month.getMonth() + 1);
+    var items = data.filter(function (x) { return x.date.slice(0, 7) === key; })
+      .sort(function (a, b) { return b.date.localeCompare(a.date); });
+    var sin = 0, sout = 0, by = {};
+    items.forEach(function (x) {
+      if (x.type === 'in') sin += x.amount; else { sout += x.amount; by[x.category] = (by[x.category] || 0) + x.amount; }
+    });
+    $('month').textContent = 'Tháng ' + (month.getMonth() + 1) + '/' + month.getFullYear();
+    $('sumOut').textContent = fmt(sout); $('sumIn').textContent = fmt(sin); $('net').textContent = fmt(sin - sout);
+
+    var cats = $('cats'); cats.textContent = '';
+    Object.keys(by).sort(function (a, b) { return by[b] - by[a]; }).forEach(function (c) {
+      var h = el('div', 'row'); h.appendChild(el('span', 'grow', c)); h.appendChild(el('span', 'amt', fmt(by[c])));
+      var bar = el('div', 'bar'), i = el('i'); i.style.width = (by[c] / sout * 100) + '%'; bar.appendChild(i);
+      cats.appendChild(h); cats.appendChild(bar);
+    });
+    if (!sout) cats.appendChild(el('div', 'mute', 'Chưa có khoản chi nào.'));
+
+    var list = $('list'); list.textContent = '';
+    items.forEach(function (x) {
+      var box = el('div', 'tx'), top = el('div', 'row'), bottom = el('div', 'row');
+      top.appendChild(el('span', 'grow', x.note || x.category));
+      top.appendChild(el('span', 'amt ' + x.type, (x.type === 'in' ? '+' : '-') + fmt(x.amount)));
+      var sel = el('select'); sel.setAttribute('aria-label', 'Nhóm'); options(sel, CATEGORIES[x.type], x.category);
+      sel.onchange = function () { call('apiUpdateCategory', [x.id, sel.value]); };
+      var del = el('button', 'ghost', 'Xóa'), armed = false;
+      del.onclick = function () { if (!armed) { armed = true; del.textContent = 'Bấm lần nữa để xóa'; return; } call('apiDelete', [x.id]); };
+      bottom.appendChild(sel);
+      bottom.appendChild(el('span', 'grow mute', x.date.slice(8, 10) + '/' + x.date.slice(5, 7) + ' ' + x.date.slice(11, 16) + (x.bank ? ' · ' + x.bank : '')));
+      bottom.appendChild(del);
+      box.appendChild(top); box.appendChild(bottom); list.appendChild(box);
+    });
+    if (!items.length) list.appendChild(el('div', 'mute', 'Chưa có giao dịch trong tháng này.'));
+  }
+
+  $('type').onchange = function () { options($('category'), ['Tự chọn nhóm'].concat(CATEGORIES[$('type').value])); };
+  $('type').onchange();
+  $('prev').onclick = function () { month.setMonth(month.getMonth() - 1); render(); };
+  $('next').onclick = function () { month.setMonth(month.getMonth() + 1); render(); };
+  $('add').onclick = function () {
+    var amount = parseInt($('amount').value.replace(/\D/g, ''), 10);
+    if (!amount) return say('Bạn chưa nhập số tiền.');
+    var c = $('category').value;
+    call('apiAdd', [{ type: $('type').value, amount: amount, category: c === 'Tự chọn nhóm' ? '' : c, note: $('note').value, date: now() }],
+      function () { $('amount').value = ''; $('note').value = ''; say('Đã thêm.'); });
+  };
+  $('paste').onclick = function () {
+    if (!$('sms').value.trim()) return say('Bạn chưa dán tin nhắn.');
+    call('apiPaste', [$('sms').value], function () { $('sms').value = ''; month = new Date(new Date().getFullYear(), new Date().getMonth(), 1); render(); say('Đã ghi giao dịch.'); });
+  };
+
+  if (!server && !window.LOCAL) $('demo').hidden = false;
+    // ----- Bản chạy hẳn trên máy: nhập file SMS, sao lưu, khôi phục -----
+  var SEEN = 'chitieu-seen';
+  function seen() { try { return JSON.parse(localStorage.getItem(SEEN)) || {}; } catch (e) { return {}; } }
+
+  $('smsfile').onchange = function () {
+    var file = this.files[0], input = this;
+    if (!file) return;
+    file.text().then(function (text) {
+      var done = seen(), added = 0, skipped = 0;
+      splitMessages(text).forEach(function (m) {
+        var id = m.date + '|' + m.body;
+        if (done[id]) return;
+        var p = parseBankMessage(m.body);
+        if (!p) { skipped++; return; }
+        p.date = m.date || now();
+        data.push(row(p)); done[id] = 1; added++;
+      });
+      save();
+      try { localStorage.setItem(SEEN, JSON.stringify(done)); } catch (e) {}
+      render(); input.value = '';
+      say('Đã ghi ' + added + ' giao dịch mới' + (skipped ? ', bỏ qua ' + skipped + ' tin không đọc được' : '') + '.');
+    });
+  };
+
+  $('backup').onclick = function () {
+    var a = el('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ data: data, seen: seen() })], { type: 'application/json' }));
+    a.download = 'chitieu-saoluu-' + now().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+
+  $('restore').onchange = function () {
+    var file = this.files[0], input = this;
+    if (!file) return;
+    file.text().then(function (text) {
+      var b = JSON.parse(text);
+      if (!Array.isArray(b.data) || !b.data.every(function (x) { return x && typeof x.date === 'string' && typeof x.amount === 'number'; })) throw new Error();
+      // Gộp theo id, không xóa số liệu đang có.
+      var have = {}; data.forEach(function (x) { have[x.id] = 1; });
+      b.data.forEach(function (x) { if (!have[x.id]) data.push(x); });
+      var s = seen(); Object.keys(b.seen || {}).forEach(function (k) { s[k] = 1; });
+      localStorage.setItem(SEEN, JSON.stringify(s));
+      save(); render(); input.value = ''; say('Đã khôi phục.');
+    }).catch(function () { say('File này không phải bản sao lưu.'); });
+  };
+
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+
+  call('apiList', []);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && server) call('apiList', []); });
+})();
+</script>
+</body></html>
